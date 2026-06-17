@@ -57,6 +57,8 @@ export interface BusinessRow {
   type: string;
   currency: string;
   isSuspended: boolean;
+  isSubscribed: boolean;
+  subscribedTo?: string | null;
   createdAt: string;
   _count: { users: number; products: number; sales: number; stores: number };
 }
@@ -65,7 +67,14 @@ export interface BusinessDetail extends BusinessRow {
   taxId?: string | null;
   _count: { users: number; products: number; sales: number; stores: number; customers: number };
   stores: { id: string; name: string; isActive: boolean }[];
-  users: { id: string; name: string; email: string; role: string; isActive: boolean; createdAt: string }[];
+  users: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    isActive: boolean;
+    createdAt: string;
+  }[];
   totalSalesValue: number;
   totalTransactions: number;
   recentSales: { id: string; receiptNo: string; total: string; status: string; createdAt: string }[];
@@ -74,6 +83,59 @@ export interface BusinessDetail extends BusinessRow {
 export interface Paginated<T> {
   data: T[];
   meta: { total: number; page: number; limit: number; pages: number };
+}
+
+export interface AdminCustomer {
+  id: string;
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  creditBalance: string;
+  createdAt: string;
+  _count: { sales: number };
+}
+
+export interface AdminSaleRow {
+  id: string;
+  receiptNo: string;
+  total: string;
+  status: string;
+  paymentMethod: string;
+  createdAt: string;
+  customer?: { name: string } | null;
+  user?: { name: string } | null;
+  _count: { items: number };
+}
+
+export interface AdminSaleItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: string;
+  lineTotal: string;
+  returnedQty: number;
+}
+
+export interface AdminSaleDetail extends AdminSaleRow {
+  subtotal: string;
+  discount: string;
+  tax: string;
+  amountPaid: string;
+  items: AdminSaleItem[];
+  store?: { name: string } | null;
+}
+
+export interface AdminActivity {
+  id: string;
+  action: string;
+  summary?: string | null;
+  entity?: string | null;
+  entityId?: string | null;
+  ip?: string | null;
+  createdAt: string;
+  userName?: string | null;
+  user?: { id: string; name: string; role?: string | null } | null;
+  business?: { id: string; name: string } | null;
 }
 
 export const AdminApi = {
@@ -85,4 +147,17 @@ export const AdminApi = {
   business: (id: string) => get<BusinessDetail>(`/admin/businesses/${id}`),
   setSuspended: async (id: string, isSuspended: boolean) =>
     (await api.patch(`/admin/businesses/${id}/suspend`, { isSuspended })).data,
+  setSubscription: async (id: string, isSubscribed: boolean, subscribedTo: string | null) =>
+    (await api.patch(`/admin/businesses/${id}/subscription`, { isSubscribed, subscribedTo })).data,
+  customers: (id: string, params?: object) =>
+    get<Paginated<AdminCustomer>>(`/admin/businesses/${id}/customers`, params),
+  sales: (id: string, params?: object) =>
+    get<Paginated<AdminSaleRow>>(`/admin/businesses/${id}/sales`, params),
+  sale: (id: string, saleId: string) =>
+    get<AdminSaleDetail>(`/admin/businesses/${id}/sales/${saleId}`),
+  activity: (id: string, params?: object) =>
+    get<Paginated<AdminActivity>>(`/admin/businesses/${id}/activity`, params),
+
+  // Global activity feed across all businesses
+  activityFeed: (params?: object) => get<Paginated<AdminActivity>>('/admin/activity', params),
 };

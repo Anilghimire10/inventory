@@ -2,7 +2,7 @@
 import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { LayoutDashboard, Building2, ShieldCheck, LogOut } from 'lucide-react';
+import { LayoutDashboard, Building2, ShieldCheck, LogOut, ScrollText } from 'lucide-react';
 import { useAuth } from '@/auth/AuthProvider';
 import { Spinner } from '@/components/ui';
 import { cn } from '@/lib/utils';
@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 const NAV = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
   { href: '/businesses', label: 'Businesses', icon: Building2 },
+  { href: '/activity', label: 'Activity', icon: ScrollText },
 ];
 
 export default function DashLayout({ children }: { children: React.ReactNode }) {

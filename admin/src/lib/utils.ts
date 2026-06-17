@@ -20,3 +20,10 @@ export function formatDate(value: string | Date | null | undefined) {
     year: 'numeric', month: 'short', day: 'numeric',
   });
 }
+
+export function formatDateTime(value: string | Date | null | undefined) {
+  if (!value) return '—';
+  return new Date(value).toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+}
