@@ -18,13 +18,13 @@ export default function ChangePasswordDialog({
   onClose: () => void;
 }) {
   const { show } = useToast();
-  const [pw, setPw] = useState({ currentPassword: '', newPassword: '' });
+  const [pw, setPw] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
 
   const changePw = useMutation({
     mutationFn: () => AuthApi.changePassword(pw.currentPassword, pw.newPassword),
     onSuccess: () => {
       show('Password changed');
-      setPw({ currentPassword: '', newPassword: '' });
+      setPw({ currentPassword: '', newPassword: '', confirmPassword: '' });
       onClose();
     },
     onError: (e) => show(apiError(e), 'error'),
@@ -35,6 +35,10 @@ export default function ChangePasswordDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (pw.newPassword !== pw.confirmPassword) {
+            show('Passwords do not match', 'error');
+            return;
+          }
           changePw.mutate();
         }}
         className="space-y-4"
@@ -54,6 +58,16 @@ export default function ChangePasswordDialog({
             value={pw.newPassword}
             onChange={(e) => setPw((p) => ({ ...p, newPassword: e.target.value }))}
             placeholder="At least 8 characters"
+            minLength={8}
+            required
+          />
+        </Field>
+        <Field label="Confirm new password">
+          <Input
+            type="password"
+            value={pw.confirmPassword}
+            onChange={(e) => setPw((p) => ({ ...p, confirmPassword: e.target.value }))}
+            placeholder="Re-enter your new password"
             minLength={8}
             required
           />

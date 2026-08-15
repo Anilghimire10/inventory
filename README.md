@@ -2,6 +2,7 @@
 
 A production-style, multi-business inventory management SaaS — POS, stock & expiry tracking, procurement, customer credit, and an analytics dashboard, built with Next.js, NestJS, and PostgreSQL.
 
+
 ![Next.js](https://img.shields.io/badge/Next.js-14-black?logo=next.js)
 ![NestJS](https://img.shields.io/badge/NestJS-10-E0234E?logo=nestjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
