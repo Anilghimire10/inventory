@@ -23,6 +23,7 @@ export default function RegisterPage() {
     name: '',
     email: '',
     password: '',
+    confirmPassword: '',
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -39,6 +40,10 @@ export default function RegisterPage() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (form.password !== form.confirmPassword) {
+      setError('Passwords do not match');
+      return;
+    }
     setLoading(true);
     try {
       const res = await register(form);
@@ -101,6 +106,16 @@ export default function RegisterPage() {
             value={form.password}
             onChange={set('password')}
             placeholder="At least 8 characters"
+            minLength={8}
+            required
+          />
+        </Field>
+        <Field label="Confirm password">
+          <Input
+            type="password"
+            value={form.confirmPassword}
+            onChange={set('confirmPassword')}
+            placeholder="Re-enter your password"
             minLength={8}
             required
           />
