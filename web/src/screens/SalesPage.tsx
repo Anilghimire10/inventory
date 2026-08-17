@@ -1,12 +1,23 @@
 'use client';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Receipt, Printer, Undo2, Mail, FileDown } from 'lucide-react';
+import {
+  Receipt,
+  Printer,
+  Undo2,
+  Mail,
+  FileDown,
+  Search,
+  Check,
+  Eye,
+  MoreVertical,
+} from 'lucide-react';
 import { SalesApi } from '@/api';
-import type { Sale, SaleStatus } from '@/types';
+import type { Sale, SaleListItem, SaleStatus } from '@/types';
 import { PageHeader, LoadingBlock, EmptyState } from '@/components/ui/misc';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogFooter } from '@/components/ui/dialog';
 import { Table, THead, TBody, TR, TH, TD } from '@/components/ui/table';
@@ -16,19 +27,48 @@ import { apiError } from '@/lib/api';
 import { printSale } from '@/lib/print';
 import { formatMoney, formatDateTime } from '@/lib/format';
 
-const statusTone: Record<SaleStatus, 'success' | 'muted' | 'warning' | 'destructive'> = {
+type ViewKey = 'PAID' | 'DUE' | 'PARTIAL' | 'RETURN' | 'HELD';
+type BadgeTone = 'success' | 'warning' | 'destructive' | 'muted';
+
+const statusTone: Record<SaleStatus, BadgeTone> = {
   COMPLETED: 'success',
   HELD: 'muted',
   PARTIALLY_RETURNED: 'warning',
   RETURNED: 'destructive',
 };
 
+const paymentLabel: Record<string, string> = {
+  CASH: 'Cash',
+  CARD: 'Card',
+  MOBILE: 'Mobile',
+  CREDIT: 'Credit',
+  MIXED: 'Cash + Credit',
+};
+
+/** Friendly status shown in the list (derived from payment method + status). */
+function viewStatus(s: SaleListItem): { key: ViewKey; label: string; tone: BadgeTone } {
+  if (s.status === 'RETURNED') return { key: 'RETURN', label: 'Return', tone: 'destructive' };
+  if (s.status === 'PARTIALLY_RETURNED') return { key: 'PARTIAL', label: 'Partial', tone: 'warning' };
+  if (s.status === 'HELD') return { key: 'HELD', label: 'Held', tone: 'muted' };
+  if (s.paymentMethod === 'CREDIT') return { key: 'DUE', label: 'Due', tone: 'destructive' };
+  if (s.paymentMethod === 'MIXED') return { key: 'PARTIAL', label: 'Partial', tone: 'warning' };
+  return { key: 'PAID', label: 'Paid', tone: 'success' };
+}
+
+const isToday = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
+const withinDays = (iso: string, days: number) =>
+  Date.now() - new Date(iso).getTime() <= days * 86_400_000;
+
 export default function SalesPage() {
   const qc = useQueryClient();
   const { show } = useToast();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const [dateFilter, setDateFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [paymentFilter, setPaymentFilter] = useState('ALL');
   const [openId, setOpenId] = useState<string | null>(null);
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [returnQty, setReturnQty] = useState<Record<string, number>>({});
 
   const { data, isLoading } = useQuery({
@@ -66,13 +106,75 @@ export default function SalesPage() {
 
   const sale = detail.data;
 
+  const rows = useMemo(() => {
+    let list = data?.data ?? [];
+    if (statusFilter !== 'ALL')
+      list = list.filter((s) => viewStatus(s).key === statusFilter);
+    if (paymentFilter !== 'ALL')
+      list = list.filter((s) => s.paymentMethod === paymentFilter);
+    if (dateFilter === 'TODAY') list = list.filter((s) => isToday(s.createdAt));
+    else if (dateFilter === '7D') list = list.filter((s) => withinDays(s.createdAt, 7));
+    else if (dateFilter === '30D') list = list.filter((s) => withinDays(s.createdAt, 30));
+    return list;
+  }, [data, statusFilter, paymentFilter, dateFilter]);
+
+  const emailRow = async (id: string) => {
+    setMenuId(null);
+    try {
+      const res = await SalesApi.emailReceipt(id);
+      show(res.message);
+    } catch (e) {
+      show(apiError(e), 'error');
+    }
+  };
+
+  const printRow = async (s: SaleListItem) => {
+    setMenuId(null);
+    try {
+      const full = await SalesApi.get(s.id);
+      printSale(full, 'thermal');
+    } catch (e) {
+      show(apiError(e), 'error');
+    }
+  };
+
   return (
     <div>
       <PageHeader title="Sales" description="Transaction history and returns." />
 
-      <div className="mb-4 max-w-sm">
-        <Input placeholder="Search receipt #…" value={search}
-          onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+      {/* Filter bar */}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pl-9"
+            placeholder="Search invoice / customer"
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+          />
+        </div>
+        <Select className="w-40" value={dateFilter} onChange={(e) => { setDateFilter(e.target.value); setPage(1); }}>
+          <option value="ALL">All dates</option>
+          <option value="TODAY">Today</option>
+          <option value="7D">Last 7 days</option>
+          <option value="30D">Last 30 days</option>
+        </Select>
+        <Select className="w-40" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+          <option value="ALL">All status</option>
+          <option value="PAID">Paid</option>
+          <option value="DUE">Due</option>
+          <option value="PARTIAL">Partial</option>
+          <option value="RETURN">Return</option>
+          <option value="HELD">Held</option>
+        </Select>
+        <Select className="w-44" value={paymentFilter} onChange={(e) => { setPaymentFilter(e.target.value); setPage(1); }}>
+          <option value="ALL">All payments</option>
+          <option value="CASH">Cash</option>
+          <option value="CARD">Card</option>
+          <option value="MOBILE">Mobile</option>
+          <option value="CREDIT">Credit</option>
+          <option value="MIXED">Cash + Credit</option>
+        </Select>
       </div>
 
       {isLoading ? <LoadingBlock /> :
@@ -81,19 +183,79 @@ export default function SalesPage() {
         ) : (
           <>
             <Table>
-              <THead><TR><TH>Receipt</TH><TH>When</TH><TH>Customer</TH><TH>Status</TH><TH className="text-right">Total</TH></TR></THead>
+              <THead>
+                <TR>
+                  <TH>Invoice</TH>
+                  <TH>Date &amp; time</TH>
+                  <TH>Customer</TH>
+                  <TH>Payment</TH>
+                  <TH>Status</TH>
+                  <TH className="text-right">Total</TH>
+                  <TH className="text-right">Action</TH>
+                </TR>
+              </THead>
               <TBody>
-                {data.data.map((s) => (
-                  <TR key={s.id} className="cursor-pointer" onClick={() => { setOpenId(s.id); setReturnQty({}); }}>
-                    <TD className="font-medium">{s.receiptNo}</TD>
-                    <TD className="whitespace-nowrap text-muted-foreground">{formatDateTime(s.createdAt)}</TD>
-                    <TD>{s.customer?.name ?? 'Walk-in'}</TD>
-                    <TD><Badge tone={statusTone[s.status]}>{s.status.replace('_', ' ')}</Badge></TD>
-                    <TD className="text-right font-medium">{formatMoney(s.total)}</TD>
-                  </TR>
-                ))}
+                {rows.map((s) => {
+                  const st = viewStatus(s);
+                  return (
+                    <TR key={s.id} className="cursor-pointer" onClick={() => { setOpenId(s.id); setReturnQty({}); }}>
+                      <TD className="font-medium">{s.receiptNo}</TD>
+                      <TD className="whitespace-nowrap text-muted-foreground">{formatDateTime(s.createdAt)}</TD>
+                      <TD>{s.customer?.name ?? 'Walk-in'}</TD>
+                      <TD className="text-muted-foreground">{paymentLabel[s.paymentMethod ?? ''] ?? s.paymentMethod ?? '—'}</TD>
+                      <TD>
+                        <Badge tone={st.tone} className="gap-1">
+                          {st.key === 'PAID' && <Check className="h-3 w-3" />}
+                          {st.label}
+                        </Badge>
+                      </TD>
+                      <TD className="text-right font-medium tabular-nums">{formatMoney(s.total)}</TD>
+                      <TD className="text-right">
+                        <div className="relative inline-block">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            aria-label="Sale actions"
+                            onClick={(e) => { e.stopPropagation(); setMenuId(menuId === s.id ? null : s.id); }}
+                          >
+                            <MoreVertical className="h-4 w-4" />
+                          </Button>
+                          {menuId === s.id && (
+                            <>
+                              <div className="fixed inset-0 z-10" onClick={(e) => { e.stopPropagation(); setMenuId(null); }} />
+                              <div className="absolute right-0 top-9 z-20 w-44 rounded-md border border-border bg-popover p-1 shadow-lg animate-fade-in">
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); setMenuId(null); setOpenId(s.id); setReturnQty({}); }}
+                                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+                                >
+                                  <Eye className="h-4 w-4 text-muted-foreground" /> View details
+                                </button>
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); printRow(s); }}
+                                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+                                >
+                                  <Printer className="h-4 w-4 text-muted-foreground" /> Print receipt
+                                </button>
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); emailRow(s.id); }}
+                                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+                                >
+                                  <Mail className="h-4 w-4 text-muted-foreground" /> Email receipt
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </TD>
+                    </TR>
+                  );
+                })}
               </TBody>
             </Table>
+            {rows.length === 0 && (
+              <p className="py-8 text-center text-sm text-muted-foreground">No sales match your filters.</p>
+            )}
             <Pagination page={data.meta.page} pages={data.meta.pages} onPage={setPage} />
           </>
         )}

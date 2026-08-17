@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Scale,
   ChevronDown,
+  Search,
   Wallet,
   HandCoins,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogFooter } from '@/components/ui/dialog';
+import { Table, THead, TBody, TR, TH, TD } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { apiError } from '@/lib/api';
 import { formatMoney, formatDate } from '@/lib/format';
@@ -34,6 +36,7 @@ export default function CreditPage() {
   const qc = useQueryClient();
   const { show } = useToast();
   const [tab, setTab] = useState<Tab>('receivables');
+  const [search, setSearch] = useState('');
   const [payTarget, setPayTarget] = useState<PayTarget | null>(null);
 
   const summary = useQuery({ queryKey: ['credit', 'summary'], queryFn: () => CreditApi.summary() });
@@ -69,11 +72,19 @@ export default function CreditPage() {
     onError: (e) => show(apiError(e), 'error'),
   });
 
+  const q = search.trim().toLowerCase();
+  const receivablesRows = (receivables.data ?? []).filter((r) =>
+    r.name.toLowerCase().includes(q),
+  );
+  const payablesRows = (payables.data ?? []).filter((p) =>
+    p.name.toLowerCase().includes(q),
+  );
+
   return (
     <div>
       <PageHeader
         title="Credit & Invoices"
-        description="Track what customers owe you and what you owe suppliers."
+        description="Track customer credit and supplier payments."
       />
 
       {/* Summary */}
@@ -88,27 +99,38 @@ export default function CreditPage() {
         <SummaryCard
           label="Payables"
           value={formatMoney(summary.data?.payablesTotal ?? 0)}
-          sub={`owed to ${summary.data?.suppliersOwed ?? 0} suppliers`}
+          sub={`you owe ${summary.data?.suppliersOwed ?? 0} suppliers`}
           icon={ArrowUpRight}
           tone="destructive"
         />
         <SummaryCard
-          label="Net position"
-          value={formatMoney(summary.data?.netPosition ?? 0)}
-          sub="receivables − payables"
+          label="Outstanding"
+          value={formatMoney((summary.data?.receivablesTotal ?? 0) + (summary.data?.payablesTotal ?? 0))}
+          sub="total outstanding"
           icon={Scale}
-          tone={(summary.data?.netPosition ?? 0) >= 0 ? 'primary' : 'warning'}
+          tone="primary"
         />
       </div>
 
-      {/* Tabs */}
-      <div className="mt-6 inline-flex rounded-lg border border-border bg-card p-1">
-        <TabButton active={tab === 'receivables'} onClick={() => setTab('receivables')} icon={Wallet}>
-          Receivables
-        </TabButton>
-        <TabButton active={tab === 'payables'} onClick={() => setTab('payables')} icon={HandCoins}>
-          Payables
-        </TabButton>
+      {/* Tabs + search */}
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-lg border border-border bg-card p-1">
+          <TabButton active={tab === 'receivables'} onClick={() => setTab('receivables')} icon={Wallet}>
+            Receivables
+          </TabButton>
+          <TabButton active={tab === 'payables'} onClick={() => setTab('payables')} icon={HandCoins}>
+            Payables
+          </TabButton>
+        </div>
+        <div className="relative w-full max-w-xs">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pl-9"
+            placeholder="Search customer / supplier"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
       </div>
 
       <div className="mt-4">
@@ -122,17 +144,29 @@ export default function CreditPage() {
               icon={Wallet}
             />
           ) : (
-            <div className="space-y-3">
-              {receivables.data.map((r) => (
-                <ReceivableRow
-                  key={r.id}
-                  r={r}
-                  onPay={() =>
-                    setPayTarget({ kind: 'customer', id: r.id, name: r.name, max: r.balance })
-                  }
-                />
-              ))}
-            </div>
+            <Table>
+              <THead>
+                <TR>
+                  <TH>Customer</TH>
+                  <TH className="text-center">Invoices</TH>
+                  <TH className="text-right">Total</TH>
+                  <TH className="text-right">Paid</TH>
+                  <TH className="text-right">Outstanding</TH>
+                  <TH className="text-right">Action</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {receivablesRows.map((r) => (
+                  <ReceivableRow
+                    key={r.id}
+                    r={r}
+                    onPay={() =>
+                      setPayTarget({ kind: 'customer', id: r.id, name: r.name, max: r.balance })
+                    }
+                  />
+                ))}
+              </TBody>
+            </Table>
           )
         ) : payables.isLoading ? (
           <LoadingBlock />
@@ -143,22 +177,41 @@ export default function CreditPage() {
             icon={HandCoins}
           />
         ) : (
-          <div className="space-y-3">
-            {payables.data.map((p) => (
-              <PayableRow
-                key={p.id ?? 'none'}
-                p={p}
-                onPayInvoice={(inv) =>
-                  setPayTarget({
-                    kind: 'purchase',
-                    id: inv.id,
-                    name: `${p.name} · ${inv.reference ?? inv.id.slice(0, 6)}`,
-                    max: inv.outstanding ?? inv.total - inv.amountPaid,
-                  })
-                }
-              />
-            ))}
-          </div>
+          <Table>
+            <THead>
+              <TR>
+                <TH>Supplier</TH>
+                <TH className="text-center">Invoices</TH>
+                <TH className="text-right">Total</TH>
+                <TH className="text-right">Paid</TH>
+                <TH className="text-right">Outstanding</TH>
+                <TH className="text-right">Action</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {payablesRows.map((p) => (
+                <PayableRow
+                  key={p.id ?? 'none'}
+                  p={p}
+                  onPayInvoice={(inv) =>
+                    setPayTarget({
+                      kind: 'purchase',
+                      id: inv.id,
+                      name: `${p.name} · ${inv.reference ?? inv.id.slice(0, 6)}`,
+                      max: inv.outstanding ?? inv.total - inv.amountPaid,
+                    })
+                  }
+                />
+              ))}
+            </TBody>
+          </Table>
+        )}
+
+        {((tab === 'receivables' && search && receivablesRows.length === 0) ||
+          (tab === 'payables' && search && payablesRows.length === 0)) && (
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            No results for “{search}”.
+          </p>
         )}
       </div>
 
@@ -176,26 +229,42 @@ export default function CreditPage() {
 
 function ReceivableRow({ r, onPay }: { r: Receivable; onPay: () => void }) {
   const [open, setOpen] = useState(false);
+  const total = r.invoices.reduce((n, i) => n + i.total, 0);
+  const paid = r.invoices.reduce((n, i) => n + i.amountPaid, 0);
   return (
-    <Card className="overflow-hidden">
-      <div className="flex items-center gap-3 p-4">
-        <button onClick={() => setOpen((o) => !o)} className="flex flex-1 items-center gap-3 text-left">
-          <ChevronDown className={cn('h-4 w-4 text-muted-foreground transition-transform', open && 'rotate-180')} />
-          <div>
-            <div className="font-medium">{r.name}</div>
-            <div className="text-xs text-muted-foreground">
-              {r.phone || `${r.invoices.length} credit invoice${r.invoices.length === 1 ? '' : 's'}`}
+    <>
+      <TR className="cursor-pointer" onClick={() => setOpen((o) => !o)}>
+        <TD>
+          <div className="flex items-center gap-2">
+            <ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
+            <div>
+              <div className="font-medium">{r.name}</div>
+              {r.phone && <div className="text-xs text-muted-foreground">{r.phone}</div>}
             </div>
           </div>
-        </button>
-        <div className="text-right">
-          <div className="font-semibold text-success">{formatMoney(r.balance)}</div>
-          <div className="text-xs text-muted-foreground">outstanding</div>
-        </div>
-        <Button size="sm" onClick={onPay}>Record payment</Button>
-      </div>
-      {open && <InvoiceTable invoices={r.invoices} />}
-    </Card>
+        </TD>
+        <TD className="text-center text-muted-foreground">{r.invoices.length}</TD>
+        <TD className="text-right tabular-nums">{formatMoney(total)}</TD>
+        <TD className="text-right tabular-nums text-muted-foreground">{formatMoney(paid)}</TD>
+        <TD className="text-right font-medium tabular-nums text-success">{formatMoney(r.balance)}</TD>
+        <TD className="text-right">
+          {r.balance > 0 ? (
+            <Button size="sm" onClick={(e) => { e.stopPropagation(); onPay(); }}>
+              Record payment
+            </Button>
+          ) : (
+            <Badge tone="muted">Paid</Badge>
+          )}
+        </TD>
+      </TR>
+      {open && (
+        <TR>
+          <TD colSpan={6} className="bg-muted/30 px-0 py-0">
+            <InvoiceTable invoices={r.invoices} />
+          </TD>
+        </TR>
+      )}
+    </>
   );
 }
 
@@ -206,26 +275,56 @@ function PayableRow({
   p: Payable;
   onPayInvoice: (inv: CreditInvoice) => void;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
+  const total = p.invoices.reduce((n, i) => n + i.total, 0);
+  const paid = p.invoices.reduce((n, i) => n + i.amountPaid, 0);
+  const outstandingInvs = p.invoices.filter(
+    (inv) => (inv.outstanding ?? inv.total - inv.amountPaid) > 0,
+  );
   return (
-    <Card className="overflow-hidden">
-      <div className="flex items-center gap-3 p-4">
-        <button onClick={() => setOpen((o) => !o)} className="flex flex-1 items-center gap-3 text-left">
-          <ChevronDown className={cn('h-4 w-4 text-muted-foreground transition-transform', open && 'rotate-180')} />
-          <div>
-            <div className="font-medium">{p.name}</div>
-            <div className="text-xs text-muted-foreground">
-              {p.invoices.length} unpaid invoice{p.invoices.length === 1 ? '' : 's'}
+    <>
+      <TR className="cursor-pointer" onClick={() => setOpen((o) => !o)}>
+        <TD>
+          <div className="flex items-center gap-2">
+            <ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
+            <div>
+              <div className="font-medium">{p.name}</div>
+              <div className="text-xs text-muted-foreground">
+                {outstandingInvs.length} unpaid invoice{outstandingInvs.length === 1 ? '' : 's'}
+              </div>
             </div>
           </div>
-        </button>
-        <div className="text-right">
-          <div className="font-semibold text-destructive">{formatMoney(p.outstanding)}</div>
-          <div className="text-xs text-muted-foreground">you owe</div>
-        </div>
-      </div>
-      {open && <InvoiceTable invoices={p.invoices} onPay={onPayInvoice} />}
-    </Card>
+        </TD>
+        <TD className="text-center text-muted-foreground">{p.invoices.length}</TD>
+        <TD className="text-right tabular-nums">{formatMoney(total)}</TD>
+        <TD className="text-right tabular-nums text-muted-foreground">{formatMoney(paid)}</TD>
+        <TD className="text-right font-medium tabular-nums text-destructive">{formatMoney(p.outstanding)}</TD>
+        <TD className="text-right">
+          {outstandingInvs.length > 0 ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (outstandingInvs.length === 1) onPayInvoice(outstandingInvs[0]);
+                else setOpen((o) => !o);
+              }}
+            >
+              {outstandingInvs.length === 1 ? 'Record payment' : 'Pay invoices'}
+            </Button>
+          ) : (
+            <Badge tone="muted">Paid</Badge>
+          )}
+        </TD>
+      </TR>
+      {open && (
+        <TR>
+          <TD colSpan={6} className="bg-muted/30 px-0 py-0">
+            <InvoiceTable invoices={p.invoices} onPay={onPayInvoice} />
+          </TD>
+        </TR>
+      )}
+    </>
   );
 }
 
@@ -237,44 +336,40 @@ function InvoiceTable({
   onPay?: (inv: CreditInvoice) => void;
 }) {
   return (
-    <div className="border-t border-border bg-muted/30">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="text-left text-xs uppercase tracking-wide text-muted-foreground">
-            <th className="px-4 py-2 font-medium">Invoice</th>
-            <th className="px-4 py-2 font-medium">Date</th>
-            <th className="px-4 py-2 text-right font-medium">Total</th>
-            <th className="px-4 py-2 text-right font-medium">Paid</th>
-            <th className="px-4 py-2 text-right font-medium">Outstanding</th>
-            {onPay && <th className="px-4 py-2" />}
-          </tr>
-        </thead>
-        <tbody>
-          {invoices.map((inv) => {
-            const outstanding = inv.outstanding ?? inv.total - inv.amountPaid;
-            return (
-              <tr key={inv.id} className="border-t border-border/60">
-                <td className="px-4 py-2 font-medium">{inv.reference ?? inv.id.slice(0, 8)}</td>
-                <td className="px-4 py-2 text-muted-foreground">{formatDate(inv.createdAt)}</td>
-                <td className="px-4 py-2 text-right">{formatMoney(inv.total)}</td>
-                <td className="px-4 py-2 text-right text-muted-foreground">{formatMoney(inv.amountPaid)}</td>
-                <td className="px-4 py-2 text-right font-medium">{formatMoney(outstanding)}</td>
-                {onPay && (
-                  <td className="px-4 py-2 text-right">
-                    {outstanding > 0 ? (
-                      <Button size="sm" variant="outline" onClick={() => onPay(inv)}>
-                        Pay
-                      </Button>
-                    ) : (
-                      <Badge tone="muted">Paid</Badge>
-                    )}
-                  </td>
-                )}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="px-4 py-3">
+      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        Invoices
+      </div>
+      <div className="space-y-1.5">
+        {invoices.map((inv) => {
+          const outstanding = inv.outstanding ?? inv.total - inv.amountPaid;
+          return (
+            <div
+              key={inv.id}
+              className="flex items-center justify-between gap-3 rounded-md border border-border bg-card px-3 py-2 text-sm"
+            >
+              <div>
+                <div className="font-medium">{inv.reference ?? inv.id.slice(0, 8)}</div>
+                <div className="text-xs text-muted-foreground">{formatDate(inv.createdAt)}</div>
+              </div>
+              <div className="text-right">
+                <div className="font-medium tabular-nums">{formatMoney(outstanding)} outstanding</div>
+                <div className="text-xs text-muted-foreground tabular-nums">
+                  of {formatMoney(inv.total)}
+                </div>
+              </div>
+              {onPay &&
+                (outstanding > 0 ? (
+                  <Button size="sm" variant="outline" onClick={() => onPay(inv)}>
+                    Pay
+                  </Button>
+                ) : (
+                  <Badge tone="muted">Paid</Badge>
+                ))}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -377,7 +472,7 @@ function SummaryCard({
       <div className="flex items-start justify-between">
         <div>
           <p className="text-sm text-muted-foreground">{label}</p>
-          <p className="mt-1 text-2xl font-semibold">{value}</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
           <p className="mt-1 text-xs text-muted-foreground">{sub}</p>
         </div>
         <div className={cn('flex h-10 w-10 items-center justify-center rounded-lg', toneClasses)}>

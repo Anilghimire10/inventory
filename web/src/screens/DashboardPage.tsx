@@ -61,7 +61,7 @@ export default function DashboardPage() {
                 value={formatMoney(data.todaySalesTotal ?? 0)}
                 sub={`${data.todaySalesCount} transactions`}
                 icon={DollarSign}
-                tone="primary"
+                tone="success"
               />
             ) : (
               <Stat
@@ -69,7 +69,7 @@ export default function DashboardPage() {
                 value={String(data.todaySalesCount)}
                 sub="transactions"
                 icon={Receipt}
-                tone="primary"
+                tone="success"
               />
             )}
             {showMoney && (
@@ -106,6 +106,7 @@ export default function DashboardPage() {
                 title="Sales & revenue trend"
                 subtitle="Last 14 days"
                 icon={TrendingUp}
+                tone="text-success"
                 empty={!data.salesTrend?.some((d) => d.total > 0)}
               >
                 <ResponsiveContainer width="100%" height={240}>
@@ -149,7 +150,7 @@ export default function DashboardPage() {
                     <XAxis dataKey="hour" tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} interval={2} />
                     <YAxis tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} width={48} />
                     <Tooltip content={<ChartTooltip moneyKeys={['total']} />} cursor={{ fill: 'hsl(var(--accent))' }} />
-                    <Bar dataKey="total" name="Revenue" fill={PRIMARY} radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="total" name="Revenue" fill="hsl(var(--success))" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </ChartCard>
@@ -167,8 +168,8 @@ export default function DashboardPage() {
               emptyText="Your best sellers will appear here once you start selling."
             >
               {data.topProducts.map((p, i) => (
-                <li key={p.productId} className="flex items-center gap-3">
-                  <Rank n={i + 1} tone="bg-primary/10 text-primary" />
+                <li key={p.productId} className="flex items-center gap-3 rounded-md px-3 py-3 transition-colors hover:bg-secondary/50">
+                  <Rank n={i + 1} tone="bg-success/10 text-success" />
                   <span className="flex-1 truncate">{p.name}</span>
                   <span className="text-sm font-medium text-muted-foreground">{p.quantitySold} sold</span>
                 </li>
@@ -184,8 +185,8 @@ export default function DashboardPage() {
               emptyText="No stocked products yet."
             >
               {data.slowProducts.map((p) => (
-                <li key={p.productId} className="flex items-center gap-3">
-                  <Rank n={p.inStock} tone="bg-warning/15 text-warning" label="in stock" />
+                <li key={p.productId} className="flex items-center gap-3 rounded-md px-3 py-3 transition-colors hover:bg-secondary/50">
+                  <Rank n={p.inStock} pill tone="bg-warning/10 text-warning" label="in stock" />
                   <span className="flex-1 truncate">{p.name}</span>
                   <span className="text-sm font-medium text-muted-foreground">{p.quantitySold} sold</span>
                 </li>
@@ -198,11 +199,13 @@ export default function DashboardPage() {
   );
 }
 
-function Rank({ n, tone, label }: { n: number; tone: string; label?: string }) {
+function Rank({ n, tone, label, pill }: { n: number; tone: string; label?: string; pill?: boolean }) {
   return (
     <span
       className={cn(
-        'flex h-8 min-w-8 items-center justify-center rounded-full px-2 text-xs font-semibold',
+        pill
+          ? 'rounded-md px-2 py-1 text-xs font-bold tabular-nums'
+          : 'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold',
         tone,
       )}
       title={label}
@@ -238,11 +241,11 @@ function ListCard({
           <p className="text-xs text-muted-foreground">{subtitle}</p>
         </div>
       </div>
-      <div className="p-5">
+      <div className="p-2">
         {empty ? (
           <EmptyState title="Nothing to show yet" description={emptyText} icon={ShoppingBag} />
         ) : (
-          <ul className="space-y-3">{children}</ul>
+          <ul className="space-y-1">{children}</ul>
         )}
       </div>
     </Card>
@@ -253,19 +256,21 @@ function ChartCard({
   title,
   subtitle,
   icon: Icon,
+  tone = 'text-primary',
   empty,
   children,
 }: {
   title: string;
   subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
+  tone?: string;
   empty: boolean;
   children: React.ReactNode;
 }) {
   return (
     <Card>
       <div className="flex items-center gap-2 border-b border-border p-5">
-        <Icon className="h-5 w-5 text-primary" />
+        <Icon className={cn('h-5 w-5', tone)} />
         <div>
           <h2 className="font-semibold leading-tight">{title}</h2>
           <p className="text-xs text-muted-foreground">{subtitle}</p>
@@ -322,13 +327,14 @@ function Stat({
   value: string;
   sub: string;
   icon: React.ComponentType<{ className?: string }>;
-  tone: 'primary' | 'default' | 'warning' | 'destructive';
+  tone: 'primary' | 'success' | 'default' | 'warning' | 'destructive';
   to?: string;
 }) {
   const toneClasses = {
     primary: 'bg-primary/10 text-primary',
+    success: 'bg-success/10 text-success',
     default: 'bg-secondary text-secondary-foreground',
-    warning: 'bg-warning/15 text-warning',
+    warning: 'bg-warning/10 text-warning',
     destructive: 'bg-destructive/10 text-destructive',
   }[tone];
 
@@ -337,11 +343,11 @@ function Stat({
       <div className="flex items-start justify-between">
         <div>
           <p className="text-sm text-muted-foreground">{label}</p>
-          <p className="mt-1 text-2xl font-semibold">{value}</p>
+          <p className="mt-1 text-2xl font-semibold tracking-tight">{value}</p>
           <p className="mt-1 text-xs text-muted-foreground">{sub}</p>
         </div>
-        <div className={cn('flex h-10 w-10 items-center justify-center rounded-lg', toneClasses)}>
-          <Icon className="h-5 w-5" />
+        <div className={cn('flex h-8 w-8 items-center justify-center rounded', toneClasses)}>
+          <Icon className="h-4 w-4" />
         </div>
       </div>
     </Card>
