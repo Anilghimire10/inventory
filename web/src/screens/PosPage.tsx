@@ -1,22 +1,33 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search, Plus, Minus, ShoppingCart, X, Printer, Package } from 'lucide-react';
-import { CustomersApi, ProductsApi, SalesApi } from '@/api';
+import {
+  Search,
+  Plus,
+  Minus,
+  X,
+  Printer,
+  Package,
+  Barcode,
+  Store,
+  ShoppingCart,
+  ClipboardPlus,
+} from 'lucide-react';
+import { CategoriesApi, CustomersApi, InventoryApi, ProductsApi, SalesApi } from '@/api';
 import type { Product } from '@/types';
 import { useAuth } from '@/auth/AuthContext';
 import { printSale } from '@/lib/print';
-import { PageHeader } from '@/components/ui/misc';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Field } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
+import { RxBadge } from '@/components/ui/RxBadge';
 import { Card } from '@/components/ui/card';
 import { useToast } from '@/components/ui/toast';
 import { apiError } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { useStores } from '@/hooks/useStores';
 
 interface CartLine {
   product: Product;
@@ -30,7 +41,9 @@ export default function PosPage() {
   // Master tax switch (from business settings). When off, nothing is taxed.
   const taxEnabled = user?.business?.taxEnabled ?? true;
   const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('all');
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [held, setHeld] = useState<CartLine[] | null>(null);
   const [customerId, setCustomerId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('CASH');
   // Pay in full now, leave it all on credit, or pay part now (rest to credit).
@@ -48,6 +61,35 @@ export default function PosPage() {
     queryKey: ['customers'],
     queryFn: () => CustomersApi.list({ limit: 100 }),
   });
+  const { data: categories } = useQuery({
+    queryKey: ['categories'],
+    queryFn: () => CategoriesApi.list(),
+  });
+  const { data: stores } = useStores();
+  const { data: stock } = useQuery({
+    queryKey: ['pos-stock'],
+    queryFn: () => InventoryApi.stock({ limit: 500 }),
+  });
+
+  const activeStore = stores?.find((s) => s.isActive);
+
+  // Total on-hand quantity per product (all stores) so we can flag sold-outs.
+  const stockByProduct = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const s of stock?.data ?? []) m.set(s.productId, (m.get(s.productId) ?? 0) + s.quantity);
+    return m;
+  }, [stock]);
+
+  const isOutOfStock = (p: Product) => {
+    const qty = stockByProduct.get(p.id);
+    return qty !== undefined && qty <= 0;
+  };
+
+  const visibleProducts = useMemo(() => {
+    const list = products?.data ?? [];
+    if (category === 'all') return list;
+    return list.filter((p) => p.categories?.some((c) => c.id === category));
+  }, [products, category]);
 
   const needsRx = cart.some((l) => l.product.isRxRequired);
 
@@ -112,6 +154,18 @@ export default function PosPage() {
       qty <= 0 ? c.filter((l) => l.product.id !== id) : c.map((l) => (l.product.id === id ? { ...l, quantity: qty } : l)),
     );
 
+  const holdSale = () => {
+    if (cart.length === 0) return;
+    setHeld(cart);
+    setCart([]);
+    show('Sale held — resume it to continue.');
+  };
+  const resumeHeld = () => {
+    if (!held) return;
+    setCart(held);
+    setHeld(null);
+  };
+
   // Barcode scan (or Enter): look up an exact barcode and add it to the cart.
   const scan = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,137 +194,254 @@ export default function PosPage() {
   };
 
   return (
-    <div>
-      <PageHeader title="Point of Sale" description="Ring up a sale." />
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
-        {/* Product picker */}
-        <div className="lg:col-span-3">
-          <div className="mb-4 flex items-center gap-2">
-            <form onSubmit={scan} className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input className="pl-9" placeholder="Search or scan barcode…" value={search}
-                onChange={(e) => setSearch(e.target.value)} autoFocus />
-            </form>
-            {lastSaleId && (
-              <Button variant="outline" onClick={printLast} title="Print the last sale's receipt">
-                <Printer className="h-4 w-4" /> Last receipt
-              </Button>
-            )}
+    <div className="flex flex-col gap-6 lg:h-[calc(100vh-7rem)] lg:flex-row lg:overflow-hidden">
+      {/* Left: product picker */}
+      <div className="flex w-full flex-col lg:w-[60%]">
+        <div className="shrink-0">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight">Point of Sale</h1>
+              <p className="text-sm text-muted-foreground">Ring up a sale.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-2 rounded-full border border-border bg-muted/40 px-3 py-1.5 text-sm text-muted-foreground">
+                <Store className="h-4 w-4" />
+                Register: {activeStore?.name ?? 'Main Store'}
+              </span>
+              {lastSaleId && (
+                <Button variant="outline" size="sm" onClick={printLast} title="Print the last sale's receipt">
+                  <Printer className="h-4 w-4" /> Last receipt
+                </Button>
+              )}
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {products?.data.map((p) => (
-              <button key={p.id} onClick={() => add(p)}
-                className="group flex flex-col overflow-hidden rounded-lg border border-border bg-card text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-md active:translate-y-0 active:scale-[0.98]">
-                <div className="relative aspect-[4/3] w-full bg-muted">
-                  {p.imageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={p.imageUrl} alt={p.name} className="h-full w-full object-cover" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-                      <Package className="h-7 w-7" />
-                    </div>
-                  )}
-                  {p.isRxRequired && (
-                    <span className="absolute right-1.5 top-1.5"><Badge tone="destructive">Rx</Badge></span>
-                  )}
-                </div>
-                <div className="p-3">
-                  <span className="line-clamp-2 text-sm font-medium">{p.name}</span>
-                  <div className="mt-1 font-semibold text-primary">{formatMoney(p.sellingPrice)}</div>
-                  <div className="text-xs text-muted-foreground">{p.sku || p.unit}</div>
-                </div>
-              </button>
+
+          {/* Search */}
+          <form onSubmit={scan} className="relative mb-3">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              className="h-11 pl-9 pr-10"
+              placeholder="Search products, SKUs, or scan barcode…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              autoFocus
+            />
+            <Barcode className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          </form>
+
+          {/* Category chips */}
+          <div className="mb-4 flex items-center gap-2 overflow-x-auto pb-1">
+            <Chip active={category === 'all'} onClick={() => setCategory('all')}>
+              All
+            </Chip>
+            {(categories ?? []).map((c) => (
+              <Chip key={c.id} active={category === c.id} onClick={() => setCategory(c.id)}>
+                {c.name}
+              </Chip>
             ))}
-            {products && products.data.length === 0 && (
+          </div>
+        </div>
+
+        {/* Product grid */}
+        <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-1">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+            {visibleProducts.map((p) => {
+              const out = isOutOfStock(p);
+              return (
+                <div
+                  key={p.id}
+                  onClick={() => !out && add(p)}
+                  className={cn(
+                    'group flex cursor-pointer flex-col rounded-lg border border-border bg-card p-3 shadow-sm transition-all hover:border-primary/50 hover:shadow-md active:scale-[0.98]',
+                    out && 'cursor-not-allowed opacity-60 hover:border-border hover:shadow-sm',
+                  )}
+                >
+                  <div className="relative mb-3 flex aspect-square items-center justify-center overflow-hidden rounded-md bg-muted">
+                    {p.imageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={p.imageUrl} alt={p.name} className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+                    ) : (
+                      <Package className="h-10 w-10 text-muted-foreground transition-transform group-hover:scale-110" />
+                    )}
+                    {out && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-background/50">
+                        <span className="rounded border border-destructive/20 bg-card px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-destructive">
+                          Out of stock
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="mb-1 flex items-start gap-1.5">
+                    <h3 className="min-w-0 flex-1 line-clamp-2 text-sm font-medium leading-tight">{p.name}</h3>
+                    {p.isRxRequired && (
+                      <RxBadge className="mt-0.5 shrink-0" />
+                    )}
+                  </div>
+                  <div className="mt-auto flex items-center justify-between">
+                    <span className="font-semibold tabular-nums text-primary">{formatMoney(p.sellingPrice)}</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!out) add(p);
+                      }}
+                      disabled={out}
+                      className={cn(
+                        'flex h-8 w-8 items-center justify-center rounded border border-border bg-muted text-primary transition-colors',
+                        !out && 'group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground',
+                        out && 'cursor-not-allowed text-muted-foreground',
+                      )}
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {visibleProducts.length === 0 && (
               <p className="col-span-full py-8 text-center text-sm text-muted-foreground">No products found.</p>
             )}
           </div>
         </div>
+      </div>
 
-        {/* Cart */}
-        <div className="lg:col-span-2">
-          <Card className="sticky top-20 flex max-h-[calc(100vh-6rem)] flex-col overflow-hidden p-0">
-            <div className="flex items-center gap-2 border-b border-border bg-muted/30 px-4 py-3">
+      {/* Right: cart */}
+      <div className="flex w-full flex-col lg:w-[40%]">
+        <Card className="flex min-h-0 flex-col overflow-hidden p-0 lg:h-full">
+          {/* Cart header */}
+          <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/30 px-4 py-3">
+            <div className="flex items-center gap-2">
               <ShoppingCart className="h-5 w-5 text-primary" />
-              <h2 className="font-semibold">Cart</h2>
-              {cartCount > 0 && (
-                <span className="ml-auto rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                  {cartCount} item{cartCount !== 1 ? 's' : ''}
-                </span>
-              )}
+              <h2 className="font-semibold">Current Sale</h2>
             </div>
+            {cart.length > 0 && (
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                {cartCount} item{cartCount !== 1 ? 's' : ''}
+              </span>
+            )}
+          </div>
 
-            {/* Scrollable middle: line items + payment options */}
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {cart.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 px-4 py-16 text-center">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                    <ShoppingCart className="h-6 w-6" />
-                  </div>
-                  <p className="text-sm font-medium">Your cart is empty</p>
-                  <p className="text-xs text-muted-foreground">Tap a product on the left to add it.</p>
+          {/* Customer selector */}
+          <div className="shrink-0 border-b border-border p-4">
+            <Field label="Customer">
+              <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                <option value="">Walk-in Customer</option>
+                {customers?.data.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </Select>
+            </Field>
+          </div>
+
+          {/* Held sale banner */}
+          {held && held.length > 0 && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-warning/10 px-4 py-2.5">
+              <p className="text-xs text-warning">
+                Held sale — {held.reduce((n, l) => n + l.quantity, 0)} item{held.length !== 1 ? 's' : ''}.
+              </p>
+              <button onClick={resumeHeld} className="text-xs font-semibold text-warning hover:underline">
+                Resume
+              </button>
+            </div>
+          )}
+
+          {/* Scrollable middle: line items + payment options */}
+          <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+            {cart.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 px-4 py-16 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                  <ShoppingCart className="h-6 w-6" />
                 </div>
-              ) : (
+                <p className="text-sm font-medium">Your cart is empty</p>
+                <p className="text-xs text-muted-foreground">Tap a product on the left to add it.</p>
+              </div>
+            ) : (
+              <>
                 <ul className="divide-y divide-border">
                   {cart.map((l) => (
-                    <li key={l.product.id} className="flex items-center gap-3 px-4 py-3">
-                      {l.product.imageUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={l.product.imageUrl} alt={l.product.name}
-                          className="h-10 w-10 shrink-0 rounded-md border border-border object-cover" />
-                      ) : (
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
-                          <Package className="h-4 w-4" />
+                    <li key={l.product.id} className="flex flex-col gap-2 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start gap-3">
+                          {l.product.imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={l.product.imageUrl} alt={l.product.name}
+                              className="h-10 w-10 shrink-0 rounded-md border border-border object-cover" />
+                          ) : (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
+                              <Package className="h-4 w-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <span className="flex items-center gap-1">
+                              <span className="truncate text-sm font-medium">{l.product.name}</span>
+                              {l.product.isRxRequired && <RxBadge />}
+                            </span>
+                            <span className="text-xs text-muted-foreground">{l.product.sku || l.product.unit}</span>
+                          </div>
                         </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1">
-                          <span className="truncate text-sm font-medium">{l.product.name}</span>
-                          {l.product.isRxRequired && <Badge tone="destructive">Rx</Badge>}
+                        <button
+                          onClick={() => setQty(l.product.id, 0)}
+                          className="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
+                          aria-label="Remove item"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center rounded-md border border-border bg-muted/40">
+                          <button
+                            onClick={() => setQty(l.product.id, l.quantity - 1)}
+                            className="flex h-8 w-8 items-center justify-center text-muted-foreground transition-colors hover:text-primary"
+                            aria-label="Decrease quantity"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <input
+                            className="h-8 w-10 border-none bg-transparent text-center text-sm tabular-nums focus:ring-0"
+                            value={l.quantity}
+                            onChange={(e) => setQty(l.product.id, parseInt(e.target.value) || 0)}
+                          />
+                          <button
+                            onClick={() => setQty(l.product.id, l.quantity + 1)}
+                            className="flex h-8 w-8 items-center justify-center text-muted-foreground transition-colors hover:text-primary"
+                            aria-label="Increase quantity"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
                         </div>
-                        <div className="text-xs text-muted-foreground">
-                          {formatMoney(l.product.sellingPrice)} · {formatMoney(Number(l.product.sellingPrice) * l.quantity)}
+                        <div className="text-right">
+                          <div className="text-sm font-semibold tabular-nums">
+                            {formatMoney(Number(l.product.sellingPrice) * l.quantity)}
+                          </div>
+                          <div className="text-xs text-muted-foreground tabular-nums">
+                            {l.quantity} × {formatMoney(l.product.sellingPrice)}
+                          </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <Button size="icon" variant="outline" className="h-7 w-7"
-                          onClick={() => setQty(l.product.id, l.quantity - 1)}><Minus className="h-3 w-3" /></Button>
-                        <input className="h-7 w-10 rounded border border-input bg-background text-center text-sm"
-                          value={l.quantity}
-                          onChange={(e) => setQty(l.product.id, parseInt(e.target.value) || 0)} />
-                        <Button size="icon" variant="outline" className="h-7 w-7"
-                          onClick={() => setQty(l.product.id, l.quantity + 1)}><Plus className="h-3 w-3" /></Button>
-                      </div>
-                      <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => setQty(l.product.id, 0)}>
-                        <X className="h-3.5 w-3.5 text-muted-foreground" />
-                      </Button>
                     </li>
                   ))}
                 </ul>
-              )}
 
-              {cart.length > 0 && (
                 <div className="space-y-3 border-t border-border p-4">
                   {needsRx && (
-                    <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
-                      <Field label="Prescription reference (required)">
+                    <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+                            <ClipboardPlus className="h-3.5 w-3.5" />
+                          </span>
+                          <span className="text-sm font-medium">Prescription required</span>
+                        </div>
+                        <RxBadge />
+                      </div>
+                      <Field label="Prescription reference">
                         <Input value={prescriptionRef} onChange={(e) => setPrescriptionRef(e.target.value)}
-                          placeholder="Rx number" />
+                          placeholder="e.g. RX-12345" />
                       </Field>
-                      <p className="pt-1.5 text-xs text-muted-foreground">
+                      <p className="pt-2 text-xs text-muted-foreground">
                         Required for: {cart.filter((l) => l.product.isRxRequired).map((l) => l.product.name).join(', ')}.
                         One reference covers all prescription items on this sale.
                       </p>
                     </div>
                   )}
                   <div className="grid grid-cols-2 gap-2">
-                    <Field label="Customer">
-                      <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-                        <option value="">Walk-in</option>
-                        {customers?.data.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                      </Select>
-                    </Field>
                     <Field label="Payment">
                       <Select value={payMode} onChange={(e) => setPayMode(e.target.value as typeof payMode)}>
                         <option value="full">Paid in full</option>
@@ -278,8 +449,6 @@ export default function PosPage() {
                         <option value="credit">Full credit (on account)</option>
                       </Select>
                     </Field>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
                     {payMode !== 'credit' && (
                       <Field label="Tender">
                         <Select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
@@ -289,6 +458,8 @@ export default function PosPage() {
                         </Select>
                       </Field>
                     )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
                     {payMode === 'partial' && (
                       <Field label="Amount paid now">
                         <Input type="number" step="0.01" min="0" max={total} value={amountPaid}
@@ -301,50 +472,94 @@ export default function PosPage() {
                     </Field>
                   </div>
                 </div>
-              )}
-            </div>
+              </>
+            )}
+          </div>
 
-            {/* Pinned totals + checkout */}
-            {cart.length > 0 && (
-              <div className="space-y-3 border-t border-border bg-muted/30 p-4">
-                <div className="space-y-1 text-sm">
-                  <Row label="Subtotal" value={formatMoney(subtotal)} />
-                  <Row label="Tax" value={formatMoney(tax)} />
-                  {discount > 0 && <Row label="Discount" value={`- ${formatMoney(discount)}`} />}
-                  <div className="flex justify-between border-t border-border pt-2 text-base font-semibold">
-                    <span>Total</span><span className="text-primary">{formatMoney(total)}</span>
-                  </div>
-                  {due > 0 && (
-                    <div className="flex justify-between font-medium text-destructive">
-                      <span>On credit (due)</span><span>{formatMoney(due)}</span>
-                    </div>
-                  )}
+          {/* Pinned totals + actions */}
+          {cart.length > 0 && (
+            <div className="shrink-0 space-y-4 border-t border-border bg-muted/30 p-4">
+              <div className="space-y-1 text-sm">
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Subtotal</span>
+                  <span className="tabular-nums">{formatMoney(subtotal)}</span>
                 </div>
-
-                <Button className="w-full" size="lg" loading={checkout.isPending}
-                  disabled={(due > 0 && !customerId) || (needsRx && !prescriptionRef.trim())}
-                  onClick={() => checkout.mutate()}>
-                  Complete sale · {formatMoney(total)}
-                </Button>
-                {due > 0 && !customerId && (
-                  <p className="text-center text-xs text-destructive">Select a customer to leave a balance on credit.</p>
-                )}
-                {needsRx && !prescriptionRef.trim() && (
-                  <p className="text-center text-xs text-destructive">Enter a prescription reference to continue.</p>
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Discount</span>
+                  <span className="tabular-nums">- {formatMoney(discount)}</span>
+                </div>
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Tax</span>
+                  <span className="tabular-nums">{formatMoney(tax)}</span>
+                </div>
+                <div className="flex justify-between border-t border-border pt-2 text-base font-semibold">
+                  <span>Total</span>
+                  <span className="tabular-nums text-primary">{formatMoney(total)}</span>
+                </div>
+                {due > 0 && (
+                  <div className="flex justify-between font-medium text-destructive">
+                    <span>On credit (due)</span>
+                    <span className="tabular-nums">{formatMoney(due)}</span>
+                  </div>
                 )}
               </div>
-            )}
-          </Card>
-        </div>
+
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" onClick={holdSale} disabled={cart.length === 0}>
+                  Hold
+                </Button>
+                <Button
+                  variant="outline"
+                  className="flex-1 hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive"
+                  onClick={() => setCart([])}
+                >
+                  Clear
+                </Button>
+              </div>
+
+              <Button
+                className="h-12 w-full text-base"
+                size="lg"
+                loading={checkout.isPending}
+                disabled={(due > 0 && !customerId) || (needsRx && !prescriptionRef.trim())}
+                onClick={() => checkout.mutate()}
+              >
+                Charge {formatMoney(total)}
+              </Button>
+              {due > 0 && !customerId && (
+                <p className="text-center text-xs text-destructive">Select a customer to leave a balance on credit.</p>
+              )}
+              {needsRx && !prescriptionRef.trim() && (
+                <p className="text-center text-xs text-destructive">Enter a prescription reference to continue.</p>
+              )}
+            </div>
+          )}
+        </Card>
       </div>
     </div>
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active?: boolean;
+  onClick?: () => void;
+  children: React.ReactNode;
+}) {
   return (
-    <div className={cn('flex justify-between text-muted-foreground')}>
-      <span>{label}</span><span>{value}</span>
-    </div>
+    <button
+      onClick={onClick}
+      className={cn(
+        'h-9 shrink-0 whitespace-nowrap rounded-full px-4 text-sm font-medium transition-colors',
+        active
+          ? 'bg-primary text-primary-foreground'
+          : 'border border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-primary',
+      )}
+    >
+      {children}
+    </button>
   );
 }

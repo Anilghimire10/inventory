@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -10,6 +10,7 @@ import {
   Sun,
   LogOut,
   ChevronDown,
+  ChevronRight,
   KeyRound,
 } from 'lucide-react';
 import { NAV_GROUPS, canSee } from './nav';
@@ -25,6 +26,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const pathname = usePathname() ?? '';
   if (!user) return null;
 
@@ -33,6 +35,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     label: g.label,
     items: g.items.filter((i) => canSee(i, user.role)),
   })).filter((g) => g.items.length > 0);
+
+  // Auto-expand the group containing the active page whenever it changes.
+  useEffect(() => {
+    const active = groups.find((g) =>
+      g.items.some((i) => (i.to === '/' ? pathname === '/' : pathname.startsWith(i.to))),
+    );
+    if (active) setCollapsed((c) => ({ ...c, [active.label]: false }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
 
   return (
     <div className="flex min-h-screen">
@@ -56,35 +67,57 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </button>
         </div>
         <nav className="flex flex-col gap-4 overflow-y-auto p-3">
-          {groups.map((group) => (
-            <div key={group.label} className="flex flex-col gap-1">
-              <p className="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">
-                {group.label}
-              </p>
-              {group.items.map((item) => {
-                const isActive =
-                  item.to === '/'
-                    ? pathname === '/'
-                    : pathname.startsWith(item.to);
-                return (
-                  <Link
-                    key={item.to}
-                    href={item.to}
-                    onClick={() => setMobileOpen(false)}
-                    className={cn(
-                      'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                      isActive
-                        ? 'bg-primary/10 text-primary'
-                        : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                    )}
+          {groups.map((group) => {
+            const isOverview = group.label === 'Overview';
+            const isCollapsed = collapsed[group.label] ?? !isOverview;
+            const showItems = isOverview || !isCollapsed;
+            return (
+              <div key={group.label} className="flex flex-col gap-1">
+                {isOverview ? (
+                  <p className="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">
+                    {group.label}
+                  </p>
+                ) : (
+                  <button
+                    onClick={() =>
+                      setCollapsed((c) => ({ ...c, [group.label]: !c[group.label] }))
+                    }
+                    className="flex w-full items-center justify-between rounded-md px-3 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
                   >
-                    <item.icon className="h-4 w-4" />
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
+                    {group.label}
+                    {isCollapsed ? (
+                      <ChevronRight className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
+                )}
+                {showItems &&
+                  group.items.map((item) => {
+                    const isActive =
+                      item.to === '/'
+                        ? pathname === '/'
+                        : pathname.startsWith(item.to);
+                    return (
+                      <Link
+                        key={item.to}
+                        href={item.to}
+                        onClick={() => setMobileOpen(false)}
+                        className={cn(
+                          'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                          isActive
+                            ? 'bg-primary/10 text-primary'
+                            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                        )}
+                      >
+                        <item.icon className="h-4 w-4" />
+                        {item.label}
+                      </Link>
+                    );
+                  })}
+              </div>
+            );
+          })}
         </nav>
       </aside>
 
